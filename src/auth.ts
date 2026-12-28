@@ -21,7 +21,13 @@ export function createSessionMiddleware() {
 
   const PgStore = createPgSession(session);
   return session({
-    store: new PgStore({ pool, createTableIfMissing: true }),
+    store: new PgStore({
+      pool,
+      createTableIfMissing: true,
+      // Clear out expired logins once a day. The default (every 15 minutes) woke the database all
+      // day long and used up the free database plan's monthly hours.
+      pruneSessionInterval: 24 * 60 * 60,
+    }),
     secret,
     resave: false,
     saveUninitialized: false,

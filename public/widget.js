@@ -83,6 +83,7 @@
     var isFirstOpen = !userInteracted && !handoffActive && localStorage.getItem("wcb_greeted_" + sessionId) !== "1";
     userInteracted = true;
     panel.classList.toggle("open");
+    loadConfig();
     if (isFirstOpen) showGreeting();
   });
 
@@ -101,13 +102,20 @@
   }
 
   // The business's projects, shown as tick boxes so visitors don't have to type them.
+  // Loaded the first time the visitor opens the chat, not on every page view, so a visitor who
+  // never chats doesn't wake the server's database.
   var projectOptions = [];
-  fetch(CONFIG_URL + "?siteKey=" + encodeURIComponent(SITE_KEY))
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (cfg) {
-      if (cfg && Array.isArray(cfg.projectOptions)) projectOptions = cfg.projectOptions;
-    })
-    .catch(function () {});
+  var configRequested = false;
+  function loadConfig() {
+    if (configRequested) return;
+    configRequested = true;
+    fetch(CONFIG_URL + "?siteKey=" + encodeURIComponent(SITE_KEY))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (cfg) {
+        if (cfg && Array.isArray(cfg.projectOptions)) projectOptions = cfg.projectOptions;
+      })
+      .catch(function () {});
+  }
 
   function joinChoices(list) {
     if (list.length === 1) return list[0];
@@ -220,6 +228,7 @@
   var pendingHandoff = false;
   async function requestHandoff() {
     humanEl.disabled = true;
+    openLiveStream();
     try {
       var res = await fetch(HANDOFF_URL, {
         method: "POST",
@@ -251,17 +260,27 @@
   // Team replies from the dashboard arrive here, pushed live — no page reload needed. A "handoff"
   // event means the bot itself escalated (it couldn't answer), so the widget switches into the
   // same silent-relay mode as clicking "Talk to a person" would.
-  try {
-    var streamUrl = API_BASE + "/api/chat/stream?siteKey=" + encodeURIComponent(SITE_KEY) + "&sessionId=" + encodeURIComponent(sessionId);
-    var stream = new EventSource(streamUrl);
-    stream.onmessage = function (event) {
-      var data = JSON.parse(event.data);
-      if (data.type === "handoff") setHandoffActive();
-      addMessage(data.role || "agent", data.content);
-    };
-  } catch (e) {
-    // EventSource unsupported — live team replies just won't show; not fatal to the rest of the widget.
+  // The stream opens only once this visitor has started a chat (now or on an earlier page), so a
+  // visitor who only reads the page doesn't keep the server and its database awake.
+  var LIVE_KEY = "wcb_live_" + sessionId;
+  var streamOpen = false;
+  function openLiveStream() {
+    if (streamOpen) return;
+    streamOpen = true;
+    localStorage.setItem(LIVE_KEY, "1");
+    try {
+      var streamUrl = API_BASE + "/api/chat/stream?siteKey=" + encodeURIComponent(SITE_KEY) + "&sessionId=" + encodeURIComponent(sessionId);
+      var stream = new EventSource(streamUrl);
+      stream.onmessage = function (event) {
+        var data = JSON.parse(event.data);
+        if (data.type === "handoff") setHandoffActive();
+        addMessage(data.role || "agent", data.content);
+      };
+    } catch (e) {
+      // EventSource unsupported — live team replies just won't show; not fatal to the rest of the widget.
+    }
   }
+  if (handoffActive || localStorage.getItem(LIVE_KEY) === "1") openLiveStream();
 
   // Cumulative across page loads, not per-page — a visitor clicking between pages at 20s each
   // should still get greeted once they've spent 45s on the site in total, not have the timer
@@ -360,6 +379,8 @@
     if (!text) return;
     userInteracted = true;
     inputEl.value = "";
+    loadConfig();
+    openLiveStream();
 
     if (!handoffActive && !knownName()) {
       addMessage("user", text);

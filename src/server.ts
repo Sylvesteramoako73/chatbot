@@ -60,7 +60,10 @@ const app = express();
 app.set("trust proxy", true); // needed so req.protocol reflects https behind Render's proxy
 app.use(cors({ origin: true })); // public widget API — see README for why this is intentionally open
 app.use(express.json({ limit: "2mb" }));
-app.use(createSessionMiddleware());
+// Logins are only needed by the team's dashboard, so public widget and webhook calls skip the
+// session store entirely.
+const sessionMiddleware = createSessionMiddleware();
+app.use(["/api/auth", "/api/dashboard", "/api/ingest"], sessionMiddleware);
 app.use("/widget", express.static(path.join(__dirname, "..", "public")));
 app.use("/dashboard", express.static(path.join(__dirname, "..", "public", "dashboard")));
 app.use(express.static(path.join(__dirname, "..", "public", "site"))); // marketing landing page at "/"
